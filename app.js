@@ -98,19 +98,21 @@ function lineChart(pts, h) {
 /* ================= struttura principale ================= */
 var TABS = [['home', 'Home', '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'], ['txs', 'Movimenti', '<path d="M4 6h16M4 12h16M4 18h10"/>'], ['ana', 'Analisi', '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'], ['bud', 'Budget', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'], ['more', 'Altro', '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>']];
 function renderChrome() {
-  var g = G(), bal = MC.balanceAt(g.initial, TX(), '9999-12-31');
+  var g = G(), bal = MC.currentBalance(g, TX(), MC.todayISO());
   $('#top').innerHTML = '<button class="grp" data-act="groups" aria-label="Cambia gruppo"><span class="dot">' + esc(g.name.charAt(0).toUpperCase()) + '</span><span style="min-width:0"><span style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(g.name) + '</span><small>Gruppo · ' + esc(fmt(bal)) + '</small></span><span class="caret">▾</span></button>';
   $('#tabs .in').innerHTML = TABS.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (ui.tab === t[0] ? 'on' : '') + '" aria-label="' + t[1] + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + t[2] + '</svg>' + t[1] + '</button>'; }).join('');
 }
 function render() {
   if (!S) return;
+  var sd = G().startDay || 1;
+  if (MC.getStartDay() !== sd) { MC.setStartDay(sd); ui.month = MC.monthKey(MC.todayISO()); }
   renderChrome();
   var f = { home: vHome, txs: vTxs, ana: vAna, bud: vBud, more: vMore }[ui.tab];
   $('#main').innerHTML = f();
   $('#fab').classList.toggle('hidden', ui.tab === 'more' || ui.tab === 'bud');
   var af = document.activeElement; if (af && af.dataset && af.dataset.keep) af.focus();
 }
-function monthNav() { return '<div class="monthnav"><button data-act="prevm" aria-label="Mese precedente">‹</button><b>' + esc(MC.monthLabel(ui.month)) + '</b><button data-act="nextm" aria-label="Mese successivo">›</button></div>'; }
+function monthNav() { return '<div class="monthnav"><button data-act="prevm" aria-label="Mese precedente">‹</button><b style="text-align:center">' + esc(MC.periodLabel(ui.month)) + '</b><button data-act="nextm" aria-label="Mese successivo">›</button></div>'; }
 function delta(d, goodWhenUp) {
   if (d.pct == null && d.abs === 0) return '<span class="sub">invariato</span>';
   var up = d.abs > 0, good = goodWhenUp ? up : !up, arrow = up ? '▲' : '▼';
@@ -126,19 +128,19 @@ function txItem(t) {
 function vHome() {
   var g = G(), tx = TX(), key = ui.month, today = MC.todayISO();
   var m = MC.monthSummary(tx, key), prev = MC.monthSummary(tx, MC.addMonths(key, -1)), cmp = MC.compare(m, prev);
-  var end = MC.monthRange(key)[1], bal = MC.balanceAt(g.initial, tx, end);
-  var isCur = today >= MC.monthRange(key)[0] && today <= end, days = isCur ? +today.slice(8, 10) : MC.daysInMonth(+key.slice(0, 4), +key.slice(5, 7));
+  var end = MC.monthRange(key)[1], bal = MC.balanceFor(g, tx, key), carry = g.carry !== false;
+  var isCur = today >= MC.monthRange(key)[0] && today <= end, days = isCur ? MC.daysBetween(MC.monthRange(key)[0], today) : MC.daysBetween(MC.monthRange(key)[0], end);
   var h = monthNav();
   var budget = MC.getBudget(S, g.id);
   var al = MC.alerts(tx, budget, key, today);
   if (tx.length > 15 && (!S.settings.lastBackup || Date.now() - S.settings.lastBackup > 30 * 864e5)) al.push({ level: 'info', text: 'Non fai un backup da più di 30 giorni. Vai su Altro → Backup.' });
   h += al.map(function (a) { return '<div class="alert ' + a.level + '" role="alert"><span>' + (a.level === 'danger' ? '⛔' : a.level === 'warn' ? '⚠️' : 'ℹ️') + '</span><span>' + esc(a.text) + '</span></div>'; }).join('');
-  h += '<div class="hero"><div class="lbl">Saldo disponibile</div><div class="big" data-t="balance">' + fmt(bal) + '</div><div class="row"><div class="mini"><span>Entrate</span><b data-t="income">' + fmt(m.income) + '</b></div><div class="mini"><span>Uscite</span><b data-t="expense">' + fmt(m.expense) + '</b></div></div><div class="sub" style="color:#fff;opacity:.8;margin-top:8px">Saldo iniziale ' + fmt(g.initial) + ' + entrate − uscite fino al ' + MC.fmtDate(end) + '</div></div>';
+  h += '<div class="hero"><div class="lbl">Saldo disponibile</div><div class="big" data-t="balance">' + fmt(bal) + '</div><div class="row"><div class="mini"><span>Entrate</span><b data-t="income">' + fmt(m.income) + '</b></div><div class="mini"><span>Uscite</span><b data-t="expense">' + fmt(m.expense) + '</b></div></div><div class="sub" style="color:#fff;opacity:.8;margin-top:8px">' + (carry ? 'Saldo iniziale ' + fmt(g.initial) + ' + entrate − uscite fino al ' + MC.fmtDate(end) : 'Saldo di partenza ' + fmt(g.initial) + ' + entrate − uscite del periodo (riparte a ogni periodo)') + '</div></div>';
   h += '<div class="grid2"><div class="card"><div class="k">Risparmio del mese</div><div class="v ' + (m.saving < 0 ? 'out' : 'in') + '" data-t="saving">' + fmt(m.saving) + '</div>' + delta(cmp.saving, true) + '</div>';
   h += '<div class="card"><div class="k">% di risparmio</div><div class="v" data-t="pct">' + MC.fmtPct(m.savingPct) + '</div><span class="sub">' + (m.income ? 'sulle entrate' : 'nessuna entrata nel mese') + '</span></div>';
   h += '<div class="card"><div class="k">Uscite vs mese prec.</div><div class="v" style="font-size:16px">' + fmt(m.expense) + '</div>' + delta(cmp.expense, false) + '</div>';
   h += '<div class="card"><div class="k">Spesa media al giorno</div><div class="v" data-t="avg">' + fmt(MC.avgDaily(m.expense, days)) + '</div><span class="sub">su ' + days + ' giorni</span></div></div>';
-  var f = isCur ? MC.forecast(tx, g.initial, today, key) : null;
+  var f = isCur ? MC.forecast(tx, g.initial, today, key, carry) : null;
   if (f) h += '<div class="card"><h3>Previsione fine mese <span class="badge w">STIMA</span></h3><div class="row2"><div><div class="k">Spesa prevista</div><b>' + fmt(f.projectedExpense) + '</b></div><div><div class="k">Saldo previsto</div><b>' + fmt(f.projectedBalance) + '</b></div><div><div class="k">Risparmio previsto</div><b>' + fmt(f.projectedSaving) + '</b></div></div><div class="hint">Stima basata sulla tua spesa media dei primi ' + f.elapsed + ' giorni' + (f.reliable ? '' : ' (pochi dati: poco affidabile)') + '. Non tiene conto di spese fisse future.</div></div>';
   var series = MC.monthlySeries(tx, key, 6).map(function (s) { return { label: MC.monthShort(s.key), income: s.income, expense: s.expense }; });
   h += '<div class="card chartwrap"><h3>Entrate e uscite</h3>' + barsChart(series) + '</div>';
@@ -172,7 +174,7 @@ function vTxs() {
 /* ================= ANALISI ================= */
 function anaRange() {
   var a = ui.ana, k = ui.month;
-  if (a.mode === 'year') return [a.year + '-01-01', a.year + '-12-31'];
+  if (a.mode === 'year') return [MC.monthRange(a.year + '-01')[0], MC.monthRange(a.year + '-12')[1]];
   if (a.mode === 'range') return [a.from || MC.monthRange(k)[0], a.to || MC.todayISO()];
   return MC.monthRange(k);
 }
@@ -202,7 +204,7 @@ function vAna() {
     if (cats.items.length) h += '<div class="card"><h3>Categorie vs mese precedente</h3><table class="t"><tr><th>Categoria</th><th>Questo</th><th>Prec.</th></tr>' + cats.items.slice(0, 8).map(function (x) { return '<tr><td>' + esc(x.category) + '</td><td>' + fmt(x.total) + '</td><td class="muted">' + fmt(pm[x.category] || 0) + '</td></tr>'; }).join('') + '</table></div>';
   }
   if (a.mode === 'year') {
-    var y = MC.yearStats(tx, g.initial, a.year);
+    var y = MC.yearStats(tx, g.initial, a.year, g.carry !== false);
     h += '<div class="card chartwrap"><h3>Evoluzione del saldo</h3>' + lineChart(y.months.map(function (m) { return { label: MC.monthShort(m.key), v: m.balance }; })) + '</div>';
     h += '<div class="card"><h3>Riepilogo annuale</h3><div class="set" style="padding-top:0"><div class="mid">Mese con maggiore risparmio<small>' + (y.bestMonth ? MC.monthLabel(y.bestMonth.key) + ' · ' + fmt(y.bestMonth.saving) : 'n/d') + '</small></div></div><div class="set"><div class="mid">Mese con maggiori spese<small>' + (y.worstMonth ? MC.monthLabel(y.worstMonth.key) + ' · ' + fmt(y.worstMonth.expense) : 'n/d') + '</small></div></div><div class="set"><div class="mid">Categoria con più spese<small>' + (y.topCategory ? esc(y.topCategory.category) + ' · ' + fmt(y.topCategory.total) : 'n/d') + '</small></div></div></div>';
     h += '<div class="card"><h3>Mese per mese</h3><table class="t"><tr><th>Mese</th><th>Entrate</th><th>Uscite</th><th>Risp.</th></tr>' + y.months.map(function (m) { return '<tr><td>' + MC.monthShort(m.key) + '</td><td class="in">' + fmt(m.income) + '</td><td class="out">' + fmt(m.expense) + '</td><td>' + fmt(m.saving) + '</td></tr>'; }).join('') + '<tr><td><b>Totale</b></td><td class="in"><b>' + fmt(y.income) + '</b></td><td class="out"><b>' + fmt(y.expense) + '</b></td><td><b>' + fmt(y.saving) + '</b></td></tr></table></div>';
@@ -235,7 +237,7 @@ function vBud() {
 /* ================= ALTRO ================= */
 function vMore() {
   var s = S.settings, h = '';
-  h += '<div class="card" style="padding:4px 14px"><button class="set" data-act="groups"><span class="ic">🗂️</span><span class="mid"><b>Gruppi finanziari</b><small>Crea, rinomina, elimina (' + S.groups.length + ')</small></span>›</button><button class="set" data-act="import"><span class="ic">📥</span><span class="mid"><b>Importa estratto conto</b><small>CSV, Excel, PDF</small></span>›</button><button class="set" data-act="cats"><span class="ic">🏷️</span><span class="mid"><b>Categorie</b><small>Aggiungi o elimina categorie personalizzate</small></span>›</button><button class="set" data-act="initbal"><span class="ic">🏁</span><span class="mid"><b>Saldo iniziale del gruppo</b><small>' + esc(G().name) + ': ' + fmt(G().initial) + '</small></span>›</button></div>';
+  h += '<div class="card" style="padding:4px 14px"><button class="set" data-act="groups"><span class="ic">🗂️</span><span class="mid"><b>Gruppi finanziari</b><small>Crea, rinomina, elimina (' + S.groups.length + ')</small></span>›</button><button class="set" data-act="import"><span class="ic">📥</span><span class="mid"><b>Importa estratto conto</b><small>CSV, Excel, PDF</small></span>›</button><button class="set" data-act="cats"><span class="ic">🏷️</span><span class="mid"><b>Categorie</b><small>Aggiungi o elimina categorie personalizzate</small></span>›</button><button class="set" data-act="resetgrp"><span class="ic">🧹</span><span class="mid"><b>Azzera e ricomincia da 0</b><small>Saldo, entrate e uscite ripartono da zero · ' + esc(G().name) + '</small></span>›</button><button class="set" data-act="initbal"><span class="ic">🏁</span><span class="mid"><b>' + (G().carry === false ? 'Saldo di partenza di ogni periodo' : 'Saldo iniziale del gruppo') + '</b><small>' + esc(G().name) + ': ' + fmt(G().initial) + '</small></span>›</button></div>';
   h += '<div class="card" style="padding:4px 14px"><button class="set" data-act="backup"><span class="ic">💾</span><span class="mid"><b>Backup e ripristino</b><small>' + (s.lastBackup ? 'Ultimo backup: ' + new Date(s.lastBackup).toLocaleDateString('it-IT') : 'Nessun backup ancora') + '</small></span>›</button><button class="set" data-act="exportcsv"><span class="ic">📄</span><span class="mid"><b>Esporta CSV</b><small>Movimenti del gruppo ' + esc(G().name) + '</small></span>›</button></div>';
   h += '<div class="card" style="padding:4px 14px"><button class="set" data-act="security"><span class="ic">🔒</span><span class="mid"><b>Sicurezza</b><small>' + (s.pinHash ? 'PIN attivo' + (s.bioId ? ' + impronta' : '') : 'Nessuna protezione') + '</small></span>›</button><button class="set" data-act="theme"><span class="ic">🌓</span><span class="mid"><b>Aspetto</b><small>' + ({ auto: 'Automatico', light: 'Chiaro', dark: 'Scuro' }[s.theme || 'auto']) + '</small></span>›</button>' + (deferredInstall ? '<button class="set" data-act="install"><span class="ic">📲</span><span class="mid"><b>Installa app</b><small>Aggiungi alla schermata Home</small></span>›</button>' : '') + '</div>';
   h += '<div class="hint" style="text-align:center">MoneyControl AI · tutti i dati restano su questo dispositivo · ' + S.txs.length + ' movimenti in ' + S.groups.length + ' gruppi<br>' + (persisted === true ? 'Archiviazione protetta dal browser ✓' : 'Fai backup regolari: cancellare i dati del browser cancella anche l\'app.') + '</div>';
@@ -281,8 +283,8 @@ function openTx(id) {
 /* ================= gruppi ================= */
 function openGroups(manage) {
   var rows = S.groups.map(function (g) {
-    var bal = MC.balanceAt(g.initial, MC.forGroup(S, g.id), '9999-12-31');
-    return '<div class="set"><button data-pick="' + g.id + '" style="all:unset;display:flex;align-items:center;gap:12px;flex:1;cursor:pointer"><span class="dot">' + esc(g.name.charAt(0).toUpperCase()) + '</span><span class="mid"><b>' + esc(g.name) + (g.id === S.activeGroup ? ' <span class="badge">attivo</span>' : '') + '</b><small>' + fmt(bal) + ' · ' + MC.forGroup(S, g.id).length + ' movimenti</small></span></button><button class="chip" data-edit="' + g.id + '">Gestisci</button></div>';
+    var bal = MC.currentBalance(g, MC.forGroup(S, g.id), MC.todayISO());
+    return '<div class="set"><button data-pick="' + g.id + '" style="all:unset;display:flex;align-items:center;gap:12px;flex:1;cursor:pointer"><span class="dot">' + esc(g.name.charAt(0).toUpperCase()) + '</span><span class="mid"><b>' + esc(g.name) + (g.archived ? ' <span class="badge w">archivio</span>' : '') + (g.id === S.activeGroup ? ' <span class="badge">attivo</span>' : '') + '</b><small>' + fmt(bal) + ' · ' + MC.forGroup(S, g.id).length + ' movimenti</small></span></button><button class="chip" data-edit="' + g.id + '">Gestisci</button></div>';
   }).join('');
   openSheet('<h2>I tuoi gruppi</h2>' + rows + '<button class="btn" id="newg">+ Nuovo gruppo</button>', function (sh) {
     $$('[data-pick]', sh).forEach(function (b) { b.onclick = function () { S.activeGroup = b.dataset.pick; save(); closeSheet(); render(); }; });
@@ -575,6 +577,19 @@ document.addEventListener('click', function (e) {
     setbud: function () { var b = MC.getBudget(S, S.activeGroup); moneyForm('Budget mensile', 'Spesa massima al mese (€) · vuoto per rimuoverlo', b.monthly, function (v) { b.monthly = v; }); },
     setcatbud: function () { catBudget(a.dataset.c); }, addcatbud: function () { catBudget(); }, setgoals: openGoals,
     import: openImport, cats: openCats, backup: openBackup, security: openSecurity,
+    resetgrp: function () {
+      var g = G(), n = TX().length;
+      openSheet('<h2>Azzera ' + esc(g.name) + '</h2><p class="hint" style="margin-top:-6px">Da adesso saldo, entrate, uscite e risparmio ripartono da 0. I ' + n + ' movimenti attuali <b>non vengono cancellati</b>: passano in un gruppo di archivio, separato, che puoi aprire quando vuoi dal selettore dei gruppi. I budget e gli obiettivi restano.</p><form id="rf"><label class="field"><span>Saldo di partenza (€) · di solito 0</span><input name="v" inputmode="decimal" value="0" placeholder="0,00"></label><button class="btn danger" type="submit">Azzera ora</button></form>', function (sh) {
+        $('#rf', sh).onsubmit = function (e) {
+          e.preventDefault(); var v = this.v.value.trim() === '' ? 0 : MC.parseAmount(this.v.value); if (v == null) return toast('Importo non valido', true);
+          ask('Azzerare "' + g.name + '" adesso?', 'Azzera', true).then(function (ok) {
+            if (!ok) return;
+            var r = MC.resetGroup(S, g.id, v, MC.todayISO()); save(); closeSheet(); ui.tab = 'home'; render();
+            toast(r.archive ? 'Azzerato. Lo storico è in "' + r.archive.name + '"' : 'Azzerato');
+          });
+        };
+      });
+    },
     initbal: function () { var g = G(); moneyForm('Saldo iniziale · ' + g.name, 'Quanto avevi nel gruppo prima del primo movimento (€)', g.initial, function (v) { MC.setInitial(S, g.id, v); }, '<div class="hint">Può essere anche negativo, ad esempio -200,00.</div>'); },
     exportcsv: function () { download('MoneyControlAI-' + G().name.replace(/[^\w\-]+/g, '_') + '-' + stamp() + '.csv', MC.exportCSV(S, S.activeGroup), 'text/csv;charset=utf-8'); toast('CSV scaricato'); },
     theme: function () { openSheet('<h2>Aspetto</h2>' + [['auto', 'Automatico (come il telefono)'], ['light', 'Chiaro'], ['dark', 'Scuro']].map(function (t) { return '<button class="btn ' + ((S.settings.theme || 'auto') === t[0] ? '' : 'sec') + '" data-th="' + t[0] + '">' + t[1] + '</button>'; }).join(''), function (sh) { $$('[data-th]', sh).forEach(function (b) { b.onclick = function () { S.settings.theme = b.dataset.th; applyTheme(); save(); closeSheet(); render(); }; }); }); },

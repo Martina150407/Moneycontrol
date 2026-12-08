@@ -14,6 +14,9 @@
   var MONTHS_SHORT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'];
 
   function pad(n) { return String(n).padStart(2, '0'); }
+  var START_DAY = 1;
+  function setStartDay(n) { n = n | 0; START_DAY = (n >= 1 && n <= 28) ? n : 1; }
+  function getStartDay() { return START_DAY; }
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 9); }
 
   /* ---------- importi ---------- */
@@ -65,7 +68,7 @@
   }
   function iso(y, m, d) { return y + '-' + pad(m) + '-' + pad(d); }
   function todayISO() { var n = new Date(); return iso(n.getFullYear(), n.getMonth() + 1, n.getDate()); }
-  function monthKey(d) { return d.slice(0, 7); }
+  function monthKey(d) { var k = d.slice(0, 7); return (START_DAY > 1 && +d.slice(8, 10) < START_DAY) ? addMonths(k, -1) : k; }
   function addMonths(key, n) {
     var y = +key.slice(0, 4), m = +key.slice(5, 7);
     var t = y * 12 + (m - 1) + n;
@@ -73,11 +76,17 @@
   }
   function monthRange(key) {
     var y = +key.slice(0, 4), m = +key.slice(5, 7);
+    if (START_DAY > 1) return [key + '-' + pad(START_DAY), addMonths(key, 1) + '-' + pad(START_DAY - 1)];
     return [key + '-01', key + '-' + pad(daysInMonth(y, m))];
   }
   function daysBetween(a, b) {
     var pa = a.split('-').map(Number), pb = b.split('-').map(Number);
     return Math.round((Date.UTC(pb[0], pb[1] - 1, pb[2]) - Date.UTC(pa[0], pa[1] - 1, pa[2])) / 86400000) + 1;
+  }
+  function periodLabel(key) {
+    if (START_DAY === 1) return monthLabel(key);
+    var r = monthRange(key);
+    return +r[0].slice(8, 10) + ' ' + MONTHS_SHORT[+r[0].slice(5, 7) - 1].toLowerCase() + ' \u2013 ' + +r[1].slice(8, 10) + ' ' + MONTHS_SHORT[+r[1].slice(5, 7) - 1].toLowerCase() + ' ' + r[1].slice(0, 4);
   }
   function monthLabel(key) { return MONTHS_IT[+key.slice(5, 7) - 1] + ' ' + key.slice(0, 4); }
   function monthShort(key) { return MONTHS_SHORT[+key.slice(5, 7) - 1]; }
@@ -112,9 +121,25 @@
     name = String(name || '').trim();
     if (!name) throw new Error('Inserisci un nome per il gruppo');
     if (state.groups.some(function (g) { return g.name.toLowerCase() === name.toLowerCase(); })) throw new Error('Esiste già un gruppo con questo nome');
-    var g = { id: uid(), name: name, initial: initial | 0, createdAt: Date.now() };
+    var g = { id: uid(), name: name, initial: initial | 0, startDay: 1, createdAt: Date.now() };
     state.groups.push(g); state.budgets[g.id] = emptyBudget();
     return g;
+  }
+  // Azzeramento manuale: i movimenti attuali passano in un gruppo "archivio" (nulla viene cancellato),
+  // il gruppo originale riparte vuoto con il saldo di partenza indicato (di solito 0). Budget e obiettivi restano.
+  function resetGroup(state, id, opening, today) {
+    var g = getGroup(state, id), txs = forGroup(state, id);
+    var base = g.name + ' (archivio ' + fmtDate(today) + ')', name = base, n = 2;
+    while (state.groups.some(function (x) { return x.name.toLowerCase() === name.toLowerCase(); })) name = base + ' ' + n++;
+    var arch = null;
+    if (txs.length || g.initial) {
+      arch = { id: uid(), name: name, initial: g.initial, startDay: g.startDay || 1, archived: true, createdAt: Date.now() };
+      state.groups.push(arch);
+      state.budgets[arch.id] = JSON.parse(JSON.stringify(getBudget(state, id)));
+      txs.forEach(function (t) { t.groupId = arch.id; });
+    }
+    g.initial = opening | 0;
+    return { archive: arch, moved: txs.length };
   }
   function renameGroup(state, id, name) {
     name = String(name || '').trim(); if (!name) throw new Error('Inserisci un nome per il gruppo');
@@ -222,6 +247,16 @@
     return { income: income, expense: expense, saving: saving, savingPct: savingPct, count: count };
   }
   function balanceAt(initial, txs, to) { return initial + summarize(txs, null, to).saving; }
+  // carry=false: il saldo riparte a ogni periodo (saldo di partenza + entrate - uscite del solo periodo)
+  function balanceFor(group, txs, key) {
+    var r = monthRange(key);
+    if (group.carry === false) return group.initial + summarize(txs, r[0], r[1]).saving;
+    return balanceAt(group.initial, txs, r[1]);
+  }
+  function currentBalance(group, txs, today) {
+    if (group.carry === false) return balanceFor(group, txs, monthKey(today));
+    return balanceAt(group.initial, txs, '9999-12-31');
+  }
   function avgDaily(expense, days) { return days > 0 ? Math.round(expense / days) : 0; }
   function pctChange(cur, prev) { return prev ? Math.round((cur - prev) / Math.abs(prev) * 1000) / 10 : null; }
   function compare(cur, prev) {
@@ -253,32 +288,32 @@
     items.forEach(function (x) { x.pct = base ? Math.round(x.total * 1000 / base) / 10 : 0; });
     return { items: items, total: total };
   }
-  function forecast(txs, initial, today, key) {
+  function forecast(txs, initial, today, key, carry) {
     var r = monthRange(key);
     if (today < r[0] || today > r[1]) return null;
-    var dim = daysInMonth(+key.slice(0, 4), +key.slice(5, 7));
-    var elapsed = +today.slice(8, 10);
+    var dim = daysBetween(r[0], r[1]);
+    var elapsed = daysBetween(r[0], today);
     var s = summarize(txs, r[0], today);
     var avg = s.expense / elapsed;
     var projectedExpense = Math.round(s.expense + avg * (dim - elapsed));
-    var balanceNow = balanceAt(initial, txs, today);
+    var balanceNow = carry === false ? initial + s.saving : balanceAt(initial, txs, today);
     return {
       elapsed: elapsed, dim: dim, expenseSoFar: s.expense, incomeSoFar: s.income, projectedExpense: projectedExpense,
       projectedSaving: s.income - projectedExpense, balanceNow: balanceNow,
       projectedBalance: balanceNow - (projectedExpense - s.expense), reliable: elapsed >= 5
     };
   }
-  function yearStats(txs, initial, year) {
+  function yearStats(txs, initial, year, carry) {
     var months = [], tot = { income: 0, expense: 0 };
     for (var m = 1; m <= 12; m++) {
       var key = year + '-' + pad(m), s = monthSummary(txs, key);
-      months.push({ key: key, income: s.income, expense: s.expense, saving: s.saving, count: s.count, balance: balanceAt(initial, txs, monthRange(key)[1]) });
+      months.push({ key: key, income: s.income, expense: s.expense, saving: s.saving, count: s.count, balance: carry === false ? initial + s.saving : balanceAt(initial, txs, monthRange(key)[1]) });
       tot.income += s.income; tot.expense += s.expense;
     }
     var withData = months.filter(function (x) { return x.count > 0; });
     var best = null, worst = null;
     withData.forEach(function (x) { if (!best || x.saving > best.saving) best = x; if (x.expense > 0 && (!worst || x.expense > worst.expense)) worst = x; });
-    var cats = byCategory(txs, year + '-01-01', year + '-12-31', 'out').items;
+    var cats = byCategory(txs, monthRange(year + '-01')[0], monthRange(year + '-12')[1], 'out').items;
     return { months: months, income: tot.income, expense: tot.expense, saving: tot.income - tot.expense, bestMonth: best, worstMonth: worst, topCategory: cats[0] || null };
   }
 
@@ -303,7 +338,7 @@
       var prev = [1, 2, 3].map(function (i) { return monthSummary(txs, addMonths(key, -i)); }).filter(function (x) { return x.count > 0 && x.expense > 0; });
       if (prev.length) {
         var avg = prev.reduce(function (a, x) { return a + x.expense; }, 0) / prev.length;
-        var frac = isCurrent ? (+today.slice(8, 10)) / daysInMonth(+key.slice(0, 4), +key.slice(5, 7)) : 1;
+        var frac = isCurrent ? daysBetween(r[0], today) / daysBetween(r[0], r[1]) : 1;
         var expected = avg * frac;
         if (s.expense > expected * 1.25 && s.expense - expected >= 1000) out.push({ level: 'warn', text: 'Stai spendendo più dei mesi precedenti: ' + fmt(s.expense) + ' contro circa ' + fmt(Math.round(expected)) + ' attesi.' });
       }
@@ -565,7 +600,10 @@
   function validateBackup(o) {
     if (!o || o.app !== 'MoneyControlAI' || !o.data || !Array.isArray(o.data.groups) || !Array.isArray(o.data.txs)) throw new Error('Il file non è un backup valido di MoneyControl AI.');
     var d = o.data, ids = {}, groups = [], dropped = 0;
-    d.groups.forEach(function (g) { if (g && g.id && g.name && !ids[g.id]) { ids[g.id] = 1; groups.push({ id: String(g.id), name: String(g.name), initial: Number.isInteger(g.initial) ? g.initial : 0, createdAt: g.createdAt || 0 }); } });
+    d.groups.forEach(function (g) { if (g && g.id && g.name && !ids[g.id]) { ids[g.id] = 1; var ng = { id: String(g.id), name: String(g.name), initial: Number.isInteger(g.initial) ? g.initial : 0, startDay: (Number.isInteger(g.startDay) && g.startDay >= 1 && g.startDay <= 28) ? g.startDay : 1, createdAt: g.createdAt || 0 };
+      if (g.carry === false) ng.carry = false;
+      if (g.archived === true) ng.archived = true;
+      groups.push(ng); } });
     if (!groups.length) throw new Error('Il backup non contiene gruppi.');
     var txs = [], seen = {};
     d.txs.forEach(function (t) {
@@ -606,10 +644,10 @@
     IN_CATS: IN_CATS, OUT_CATS: OUT_CATS, METHODS: METHODS, MONTHS_IT: MONTHS_IT,
     uid: uid, parseAmount: parseAmount, fmt: fmt, fmtPct: fmtPct, centsToInput: centsToInput,
     isISO: isISO, todayISO: todayISO, monthKey: monthKey, addMonths: addMonths, monthRange: monthRange, daysBetween: daysBetween, daysInMonth: daysInMonth,
-    monthLabel: monthLabel, monthShort: monthShort, fmtDate: fmtDate, parseDateLoose: parseDateLoose,
-    newState: newState, ensureDefaultGroup: ensureDefaultGroup, addGroup: addGroup, renameGroup: renameGroup, setInitial: setInitial, deleteGroup: deleteGroup, getGroup: getGroup, forGroup: forGroup, getBudget: getBudget, emptyBudget: emptyBudget,
+    monthLabel: monthLabel, periodLabel: periodLabel, setStartDay: setStartDay, getStartDay: getStartDay, monthShort: monthShort, fmtDate: fmtDate, parseDateLoose: parseDateLoose,
+    newState: newState, ensureDefaultGroup: ensureDefaultGroup, addGroup: addGroup, renameGroup: renameGroup, resetGroup: resetGroup, setInitial: setInitial, deleteGroup: deleteGroup, getGroup: getGroup, forGroup: forGroup, getBudget: getBudget, emptyBudget: emptyBudget,
     addTx: addTx, updateTx: updateTx, deleteTx: deleteTx, findTx: findTx, searchTxs: searchTxs, addCategory: addCategory, removeCategory: removeCategory,
-    summarize: summarize, balanceAt: balanceAt, avgDaily: avgDaily, compare: compare, monthSummary: monthSummary, monthlySeries: monthlySeries, byCategory: byCategory, forecast: forecast, yearStats: yearStats,
+    summarize: summarize, balanceAt: balanceAt, balanceFor: balanceFor, currentBalance: currentBalance, avgDaily: avgDaily, compare: compare, monthSummary: monthSummary, monthlySeries: monthlySeries, byCategory: byCategory, forecast: forecast, yearStats: yearStats,
     alerts: alerts, savingGoalProgress: savingGoalProgress,
     suggestCategory: suggestCategory, buildLearnMap: buildLearnMap, normDesc: normDesc,
     parseCSV: parseCSV, mapRows: mapRows, parseStatement: parseStatement, parseStatementLines: parseStatementLines, markDuplicates: markDuplicates, prepareImport: prepareImport, importSummary: importSummary, commitImport: commitImport,
