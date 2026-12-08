@@ -1,5 +1,5 @@
 /* Service worker: l'app funziona offline dopo la prima apertura. */
-const VERSION = 'mc-v2';
+const VERSION = 'mc-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'core.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {

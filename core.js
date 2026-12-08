@@ -247,14 +247,15 @@
     return { income: income, expense: expense, saving: saving, savingPct: savingPct, count: count };
   }
   function balanceAt(initial, txs, to) { return initial + summarize(txs, null, to).saving; }
-  // carry=false: il saldo riparte a ogni periodo (saldo di partenza + entrate - uscite del solo periodo)
+  // Predefinito: il saldo riparte a ogni mese (saldo di partenza + entrate - uscite del solo mese).
+  // Solo con group.carry === true il saldo continua da un mese all'altro.
   function balanceFor(group, txs, key) {
     var r = monthRange(key);
-    if (group.carry === false) return group.initial + summarize(txs, r[0], r[1]).saving;
+    if (group.carry !== true) return group.initial + summarize(txs, r[0], r[1]).saving;
     return balanceAt(group.initial, txs, r[1]);
   }
   function currentBalance(group, txs, today) {
-    if (group.carry === false) return balanceFor(group, txs, monthKey(today));
+    if (group.carry !== true) return balanceFor(group, txs, monthKey(today));
     return balanceAt(group.initial, txs, '9999-12-31');
   }
   function avgDaily(expense, days) { return days > 0 ? Math.round(expense / days) : 0; }
@@ -271,6 +272,22 @@
     var out = [];
     for (var i = n - 1; i >= 0; i--) { var k = addMonths(endKey, -i), s = monthSummary(txs, k); out.push({ key: k, income: s.income, expense: s.expense, saving: s.saving }); }
     return out;
+  }
+  // Riepilogo cumulativo: dal primo giorno dell'anno (primo periodo di gennaio) fino alla fine del mese scelto.
+  function ytd(txs, key) {
+    var y = key.slice(0, 4), from = monthRange(y + '-01')[0], to = monthRange(key)[1], s = summarize(txs, from, to);
+    s.from = from; s.to = to; s.year = +y; s.monthNo = +key.slice(5, 7);
+    return s;
+  }
+  // Mese per mese con i totali progressivi (gennaio -> upTo)
+  function cumulativeSeries(txs, year, upTo) {
+    var rows = [], ci = 0, ce = 0;
+    for (var m = 1; m <= (upTo || 12); m++) {
+      var key = year + '-' + pad(m), s = monthSummary(txs, key);
+      ci += s.income; ce += s.expense;
+      rows.push({ key: key, income: s.income, expense: s.expense, diff: s.saving, cumIncome: ci, cumExpense: ce, cumDiff: ci - ce });
+    }
+    return rows;
   }
   function byCategory(txs, from, to, type) {
     var map = {}, order = [];
@@ -601,7 +618,7 @@
     if (!o || o.app !== 'MoneyControlAI' || !o.data || !Array.isArray(o.data.groups) || !Array.isArray(o.data.txs)) throw new Error('Il file non è un backup valido di MoneyControl AI.');
     var d = o.data, ids = {}, groups = [], dropped = 0;
     d.groups.forEach(function (g) { if (g && g.id && g.name && !ids[g.id]) { ids[g.id] = 1; var ng = { id: String(g.id), name: String(g.name), initial: Number.isInteger(g.initial) ? g.initial : 0, startDay: (Number.isInteger(g.startDay) && g.startDay >= 1 && g.startDay <= 28) ? g.startDay : 1, createdAt: g.createdAt || 0 };
-      if (g.carry === false) ng.carry = false;
+      if (g.carry === true) ng.carry = true;
       if (g.archived === true) ng.archived = true;
       groups.push(ng); } });
     if (!groups.length) throw new Error('Il backup non contiene gruppi.');
@@ -647,7 +664,7 @@
     monthLabel: monthLabel, periodLabel: periodLabel, setStartDay: setStartDay, getStartDay: getStartDay, monthShort: monthShort, fmtDate: fmtDate, parseDateLoose: parseDateLoose,
     newState: newState, ensureDefaultGroup: ensureDefaultGroup, addGroup: addGroup, renameGroup: renameGroup, resetGroup: resetGroup, setInitial: setInitial, deleteGroup: deleteGroup, getGroup: getGroup, forGroup: forGroup, getBudget: getBudget, emptyBudget: emptyBudget,
     addTx: addTx, updateTx: updateTx, deleteTx: deleteTx, findTx: findTx, searchTxs: searchTxs, addCategory: addCategory, removeCategory: removeCategory,
-    summarize: summarize, balanceAt: balanceAt, balanceFor: balanceFor, currentBalance: currentBalance, avgDaily: avgDaily, compare: compare, monthSummary: monthSummary, monthlySeries: monthlySeries, byCategory: byCategory, forecast: forecast, yearStats: yearStats,
+    summarize: summarize, balanceAt: balanceAt, balanceFor: balanceFor, currentBalance: currentBalance, avgDaily: avgDaily, compare: compare, monthSummary: monthSummary, ytd: ytd, cumulativeSeries: cumulativeSeries, monthlySeries: monthlySeries, byCategory: byCategory, forecast: forecast, yearStats: yearStats,
     alerts: alerts, savingGoalProgress: savingGoalProgress,
     suggestCategory: suggestCategory, buildLearnMap: buildLearnMap, normDesc: normDesc,
     parseCSV: parseCSV, mapRows: mapRows, parseStatement: parseStatement, parseStatementLines: parseStatementLines, markDuplicates: markDuplicates, prepareImport: prepareImport, importSummary: importSummary, commitImport: commitImport,

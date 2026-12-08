@@ -124,22 +124,33 @@ function txItem(t) {
   return '<button class="item" data-act="edit" data-id="' + t.id + '"><span class="ic">' + emo(t.category) + '</span><span class="mid"><b>' + esc(t.description || t.category) + '</b><span class="sub">' + esc(t.category) + ' · ' + esc(sub.join(' · ')) + '</span></span><span class="amt">' + signed(t) + '</span></button>';
 }
 
+/* ================= riepilogo cumulativo da inizio anno ================= */
+function ytdCard(tx, key, yearNav) {
+  var yt = MC.ytd(tx, key), yr = key.slice(0, 4), a0 = MC.monthShort(yr + '-01'), a1 = MC.monthShort(key);
+  var rng = (a0 === a1 ? a0 : a0 + ' – ' + a1) + ' ' + yr;
+  return '<div class="card" data-t="ytd-card"><h3>Da inizio anno · ' + rng + '</h3>' +
+    '<div class="row2"><div><div class="k">Guadagni complessivi</div><b class="in" data-t="ytd-income">' + fmt(yt.income) + '</b></div><div><div class="k">Spese complessive</div><b class="out" data-t="ytd-expense">' + fmt(yt.expense) + '</b></div><div><div class="k">Differenza</div><b class="' + (yt.saving < 0 ? 'out' : 'in') + '" data-t="ytd-diff">' + fmt(yt.saving) + '</b></div></div>' +
+    '<div class="hint" style="margin:8px 0 0">Risparmio da inizio anno: <b data-t="ytd-pct">' + MC.fmtPct(yt.savingPct) + '</b> · si aggiorna da solo a ogni movimento.</div>' +
+    (yearNav ? '<div class="btnrow" style="margin-top:8px"><button class="chip" data-act="prevyr">‹ ' + (+yr - 1) + '</button><button class="chip" data-act="nextyr">' + (+yr + 1) + ' ›</button></div>' : '') + '</div>';
+}
+
 /* ================= HOME ================= */
 function vHome() {
   var g = G(), tx = TX(), key = ui.month, today = MC.todayISO();
   var m = MC.monthSummary(tx, key), prev = MC.monthSummary(tx, MC.addMonths(key, -1)), cmp = MC.compare(m, prev);
-  var end = MC.monthRange(key)[1], bal = MC.balanceFor(g, tx, key), carry = g.carry !== false;
+  var end = MC.monthRange(key)[1], bal = MC.balanceFor(g, tx, key), carry = g.carry === true;
   var isCur = today >= MC.monthRange(key)[0] && today <= end, days = isCur ? MC.daysBetween(MC.monthRange(key)[0], today) : MC.daysBetween(MC.monthRange(key)[0], end);
   var h = monthNav();
   var budget = MC.getBudget(S, g.id);
   var al = MC.alerts(tx, budget, key, today);
   if (tx.length > 15 && (!S.settings.lastBackup || Date.now() - S.settings.lastBackup > 30 * 864e5)) al.push({ level: 'info', text: 'Non fai un backup da più di 30 giorni. Vai su Altro → Backup.' });
   h += al.map(function (a) { return '<div class="alert ' + a.level + '" role="alert"><span>' + (a.level === 'danger' ? '⛔' : a.level === 'warn' ? '⚠️' : 'ℹ️') + '</span><span>' + esc(a.text) + '</span></div>'; }).join('');
-  h += '<div class="hero"><div class="lbl">Saldo disponibile</div><div class="big" data-t="balance">' + fmt(bal) + '</div><div class="row"><div class="mini"><span>Entrate</span><b data-t="income">' + fmt(m.income) + '</b></div><div class="mini"><span>Uscite</span><b data-t="expense">' + fmt(m.expense) + '</b></div></div><div class="sub" style="color:#fff;opacity:.8;margin-top:8px">' + (carry ? 'Saldo iniziale ' + fmt(g.initial) + ' + entrate − uscite fino al ' + MC.fmtDate(end) : 'Saldo di partenza ' + fmt(g.initial) + ' + entrate − uscite del periodo (riparte a ogni periodo)') + '</div></div>';
+  h += '<div class="hero"><div class="lbl">Saldo disponibile</div><div class="big" data-t="balance">' + fmt(bal) + '</div><div class="row"><div class="mini"><span>Entrate</span><b data-t="income">' + fmt(m.income) + '</b></div><div class="mini"><span>Uscite</span><b data-t="expense">' + fmt(m.expense) + '</b></div></div><div class="sub" style="color:#fff;opacity:.8;margin-top:8px">' + (carry ? 'Saldo iniziale ' + fmt(g.initial) + ' + entrate − uscite fino al ' + MC.fmtDate(end) : 'Parte da ' + fmt(g.initial) + ' a inizio mese + entrate − uscite del mese · ogni mese riparte da zero') + '</div></div>';
   h += '<div class="grid2"><div class="card"><div class="k">Risparmio del mese</div><div class="v ' + (m.saving < 0 ? 'out' : 'in') + '" data-t="saving">' + fmt(m.saving) + '</div>' + delta(cmp.saving, true) + '</div>';
   h += '<div class="card"><div class="k">% di risparmio</div><div class="v" data-t="pct">' + MC.fmtPct(m.savingPct) + '</div><span class="sub">' + (m.income ? 'sulle entrate' : 'nessuna entrata nel mese') + '</span></div>';
   h += '<div class="card"><div class="k">Uscite vs mese prec.</div><div class="v" style="font-size:16px">' + fmt(m.expense) + '</div>' + delta(cmp.expense, false) + '</div>';
   h += '<div class="card"><div class="k">Spesa media al giorno</div><div class="v" data-t="avg">' + fmt(MC.avgDaily(m.expense, days)) + '</div><span class="sub">su ' + days + ' giorni</span></div></div>';
+  h += ytdCard(tx, key, true);
   var f = isCur ? MC.forecast(tx, g.initial, today, key, carry) : null;
   if (f) h += '<div class="card"><h3>Previsione fine mese <span class="badge w">STIMA</span></h3><div class="row2"><div><div class="k">Spesa prevista</div><b>' + fmt(f.projectedExpense) + '</b></div><div><div class="k">Saldo previsto</div><b>' + fmt(f.projectedBalance) + '</b></div><div><div class="k">Risparmio previsto</div><b>' + fmt(f.projectedSaving) + '</b></div></div><div class="hint">Stima basata sulla tua spesa media dei primi ' + f.elapsed + ' giorni' + (f.reliable ? '' : ' (pochi dati: poco affidabile)') + '. Non tiene conto di spese fisse future.</div></div>';
   var series = MC.monthlySeries(tx, key, 6).map(function (s) { return { label: MC.monthShort(s.key), income: s.income, expense: s.expense }; });
@@ -198,15 +209,19 @@ function vAna() {
     h += '<div class="card chartwrap"><h3>Grafico a barre</h3>' + barsChart(bars).replace(/<div class="legend">.*<\/div>/, '') + '</div>';
   }
   if (a.mode === 'month') {
+    h += ytdCard(tx, ui.month, false);
     var ser = MC.monthlySeries(tx, ui.month, 6);
     h += '<div class="card"><h3>Confronto tra mesi</h3><table class="t"><tr><th>Mese</th><th>Entrate</th><th>Uscite</th><th>Risparmio</th></tr>' + ser.slice().reverse().map(function (x) { return '<tr><td>' + MC.monthShort(x.key) + ' ' + x.key.slice(2, 4) + '</td><td class="in">' + fmt(x.income) + '</td><td class="out">' + fmt(x.expense) + '</td><td class="' + (x.saving < 0 ? 'out' : '') + '">' + fmt(x.saving) + '</td></tr>'; }).join('') + '</table></div>';
     var pc = MC.byCategory(tx, MC.monthRange(MC.addMonths(ui.month, -1))[0], MC.monthRange(MC.addMonths(ui.month, -1))[1], 'out').items, pm = {}; pc.forEach(function (x) { pm[x.category] = x.total; });
     if (cats.items.length) h += '<div class="card"><h3>Categorie vs mese precedente</h3><table class="t"><tr><th>Categoria</th><th>Questo</th><th>Prec.</th></tr>' + cats.items.slice(0, 8).map(function (x) { return '<tr><td>' + esc(x.category) + '</td><td>' + fmt(x.total) + '</td><td class="muted">' + fmt(pm[x.category] || 0) + '</td></tr>'; }).join('') + '</table></div>';
   }
   if (a.mode === 'year') {
-    var y = MC.yearStats(tx, g.initial, a.year, g.carry !== false);
+    var y = MC.yearStats(tx, g.initial, a.year, g.carry === true);
     h += '<div class="card chartwrap"><h3>Evoluzione del saldo</h3>' + lineChart(y.months.map(function (m) { return { label: MC.monthShort(m.key), v: m.balance }; })) + '</div>';
     h += '<div class="card"><h3>Riepilogo annuale</h3><div class="set" style="padding-top:0"><div class="mid">Mese con maggiore risparmio<small>' + (y.bestMonth ? MC.monthLabel(y.bestMonth.key) + ' · ' + fmt(y.bestMonth.saving) : 'n/d') + '</small></div></div><div class="set"><div class="mid">Mese con maggiori spese<small>' + (y.worstMonth ? MC.monthLabel(y.worstMonth.key) + ' · ' + fmt(y.worstMonth.expense) : 'n/d') + '</small></div></div><div class="set"><div class="mid">Categoria con più spese<small>' + (y.topCategory ? esc(y.topCategory.category) + ' · ' + fmt(y.topCategory.total) : 'n/d') + '</small></div></div></div>';
+    var tk = MC.monthKey(MC.todayISO()), up = a.year === +tk.slice(0, 4) ? +tk.slice(5, 7) : 12, cs = MC.cumulativeSeries(tx, a.year, up);
+    h += '<div class="card chartwrap"><h3>Progressivo da inizio anno</h3>' + lineChart(cs.map(function (x) { return { label: MC.monthShort(x.key), v: x.cumDiff }; })) + '<div class="hint" style="margin:4px 0 0">Differenza complessiva (guadagni − spese) accumulata mese dopo mese.</div></div>';
+    h += '<div class="card"><h3>Totali cumulati ' + a.year + '</h3><table class="t" data-t="cum-table"><tr><th>Fino a</th><th>Guadagni</th><th>Spese</th><th>Differenza</th></tr>' + cs.map(function (x) { return '<tr><td>' + MC.monthShort(x.key) + '</td><td class="in">' + fmt(x.cumIncome) + '</td><td class="out">' + fmt(x.cumExpense) + '</td><td class="' + (x.cumDiff < 0 ? 'out' : '') + '">' + fmt(x.cumDiff) + '</td></tr>'; }).join('') + '</table></div>';
     h += '<div class="card"><h3>Mese per mese</h3><table class="t"><tr><th>Mese</th><th>Entrate</th><th>Uscite</th><th>Risp.</th></tr>' + y.months.map(function (m) { return '<tr><td>' + MC.monthShort(m.key) + '</td><td class="in">' + fmt(m.income) + '</td><td class="out">' + fmt(m.expense) + '</td><td>' + fmt(m.saving) + '</td></tr>'; }).join('') + '<tr><td><b>Totale</b></td><td class="in"><b>' + fmt(y.income) + '</b></td><td class="out"><b>' + fmt(y.expense) + '</b></td><td><b>' + fmt(y.saving) + '</b></td></tr></table></div>';
   }
   var det = MC.searchTxs(tx, { from: r[0], to: r[1], type: 'out' });
@@ -237,7 +252,7 @@ function vBud() {
 /* ================= ALTRO ================= */
 function vMore() {
   var s = S.settings, h = '';
-  h += '<div class="card" style="padding:4px 14px"><button class="set" data-act="groups"><span class="ic">🗂️</span><span class="mid"><b>Gruppi finanziari</b><small>Crea, rinomina, elimina (' + S.groups.length + ')</small></span>›</button><button class="set" data-act="import"><span class="ic">📥</span><span class="mid"><b>Importa estratto conto</b><small>CSV, Excel, PDF</small></span>›</button><button class="set" data-act="cats"><span class="ic">🏷️</span><span class="mid"><b>Categorie</b><small>Aggiungi o elimina categorie personalizzate</small></span>›</button><button class="set" data-act="resetgrp"><span class="ic">🧹</span><span class="mid"><b>Azzera e ricomincia da 0</b><small>Saldo, entrate e uscite ripartono da zero · ' + esc(G().name) + '</small></span>›</button><button class="set" data-act="initbal"><span class="ic">🏁</span><span class="mid"><b>' + (G().carry === false ? 'Saldo di partenza di ogni periodo' : 'Saldo iniziale del gruppo') + '</b><small>' + esc(G().name) + ': ' + fmt(G().initial) + '</small></span>›</button></div>';
+  h += '<div class="card" style="padding:4px 14px"><button class="set" data-act="groups"><span class="ic">🗂️</span><span class="mid"><b>Gruppi finanziari</b><small>Crea, rinomina, elimina (' + S.groups.length + ')</small></span>›</button><button class="set" data-act="import"><span class="ic">📥</span><span class="mid"><b>Importa estratto conto</b><small>CSV, Excel, PDF</small></span>›</button><button class="set" data-act="cats"><span class="ic">🏷️</span><span class="mid"><b>Categorie</b><small>Aggiungi o elimina categorie personalizzate</small></span>›</button><button class="set" data-act="months"><span class="ic">📅</span><span class="mid"><b>Mesi e saldo</b><small>' + ((G().startDay || 1) === 1 ? 'Il mese parte dal 1°' : 'Il mese parte il ' + G().startDay) + ' · ' + (G().carry === true ? 'il saldo continua' : 'ogni mese riparte da 0') + '</small></span>›</button><button class="set" data-act="initbal"><span class="ic">🏁</span><span class="mid"><b>' + (G().carry !== true ? 'Saldo di partenza di ogni mese' : 'Saldo iniziale del gruppo') + '</b><small>' + esc(G().name) + ': ' + fmt(G().initial) + '</small></span>›</button></div>';
   h += '<div class="card" style="padding:4px 14px"><button class="set" data-act="backup"><span class="ic">💾</span><span class="mid"><b>Backup e ripristino</b><small>' + (s.lastBackup ? 'Ultimo backup: ' + new Date(s.lastBackup).toLocaleDateString('it-IT') : 'Nessun backup ancora') + '</small></span>›</button><button class="set" data-act="exportcsv"><span class="ic">📄</span><span class="mid"><b>Esporta CSV</b><small>Movimenti del gruppo ' + esc(G().name) + '</small></span>›</button></div>';
   h += '<div class="card" style="padding:4px 14px"><button class="set" data-act="security"><span class="ic">🔒</span><span class="mid"><b>Sicurezza</b><small>' + (s.pinHash ? 'PIN attivo' + (s.bioId ? ' + impronta' : '') : 'Nessuna protezione') + '</small></span>›</button><button class="set" data-act="theme"><span class="ic">🌓</span><span class="mid"><b>Aspetto</b><small>' + ({ auto: 'Automatico', light: 'Chiaro', dark: 'Scuro' }[s.theme || 'auto']) + '</small></span>›</button>' + (deferredInstall ? '<button class="set" data-act="install"><span class="ic">📲</span><span class="mid"><b>Installa app</b><small>Aggiungi alla schermata Home</small></span>›</button>' : '') + '</div>';
   h += '<div class="hint" style="text-align:center">MoneyControl AI · tutti i dati restano su questo dispositivo · ' + S.txs.length + ' movimenti in ' + S.groups.length + ' gruppi<br>' + (persisted === true ? 'Archiviazione protetta dal browser ✓' : 'Fai backup regolari: cancellare i dati del browser cancella anche l\'app.') + '</div>';
@@ -569,6 +584,7 @@ document.addEventListener('click', function (e) {
   var A = {
     groups: function () { openGroups(); },
     prevm: function () { ui.month = MC.addMonths(ui.month, -1); render(); }, nextm: function () { ui.month = MC.addMonths(ui.month, 1); render(); },
+    prevyr: function () { ui.month = MC.addMonths(ui.month, -12); render(); }, nextyr: function () { ui.month = MC.addMonths(ui.month, 12); render(); },
     prevy: function () { ui.ana.year--; render(); }, nexty: function () { ui.ana.year++; render(); },
     edit: function () { openTx(a.dataset.id); },
     ftype: function () { ui.search.type = a.dataset.v; render(); }, fall: function () { ui.search.all = !ui.search.all; render(); }, fcat: function () { ui.search.cat = ''; render(); },
@@ -577,17 +593,14 @@ document.addEventListener('click', function (e) {
     setbud: function () { var b = MC.getBudget(S, S.activeGroup); moneyForm('Budget mensile', 'Spesa massima al mese (€) · vuoto per rimuoverlo', b.monthly, function (v) { b.monthly = v; }); },
     setcatbud: function () { catBudget(a.dataset.c); }, addcatbud: function () { catBudget(); }, setgoals: openGoals,
     import: openImport, cats: openCats, backup: openBackup, security: openSecurity,
-    resetgrp: function () {
-      var g = G(), n = TX().length;
-      openSheet('<h2>Azzera ' + esc(g.name) + '</h2><p class="hint" style="margin-top:-6px">Da adesso saldo, entrate, uscite e risparmio ripartono da 0. I ' + n + ' movimenti attuali <b>non vengono cancellati</b>: passano in un gruppo di archivio, separato, che puoi aprire quando vuoi dal selettore dei gruppi. I budget e gli obiettivi restano.</p><form id="rf"><label class="field"><span>Saldo di partenza (€) · di solito 0</span><input name="v" inputmode="decimal" value="0" placeholder="0,00"></label><button class="btn danger" type="submit">Azzera ora</button></form>', function (sh) {
-        $('#rf', sh).onsubmit = function (e) {
-          e.preventDefault(); var v = this.v.value.trim() === '' ? 0 : MC.parseAmount(this.v.value); if (v == null) return toast('Importo non valido', true);
-          ask('Azzerare "' + g.name + '" adesso?', 'Azzera', true).then(function (ok) {
-            if (!ok) return;
-            var r = MC.resetGroup(S, g.id, v, MC.todayISO()); save(); closeSheet(); ui.tab = 'home'; render();
-            toast(r.archive ? 'Azzerato. Lo storico è in "' + r.archive.name + '"' : 'Azzerato');
-          });
-        };
+    months: function () {
+      var g = G(), cur = g.startDay || 1, opts = ''; for (var i = 1; i <= 28; i++) opts += '<option value="' + i + '" ' + (i === cur ? 'selected' : '') + '>' + (i === 1 ? '1 (mese di calendario)' : i) + '</option>';
+      openSheet('<h2>Mesi e saldo</h2><p class="hint" style="margin-top:-6px">Per il gruppo <b>' + esc(g.name) + '</b>.</p><form id="sf"><div class="seg"><button type="button" data-c="0">Ogni mese riparte da 0</button><button type="button" data-c="1">Il saldo continua</button></div><div class="hint" id="ch"></div><label class="field"><span>Il mese parte il giorno</span><select name="d">' + opts + '</select></label><div class="hint">Esempio: se lo stipendio arriva il 27, scegli 27 e il mese va dal 27 al 26 del mese dopo.</div><button class="btn" type="submit">Salva</button></form>', function (sh) {
+        var carry = g.carry === true;
+        function txt() { $('#ch', sh).innerHTML = carry ? 'Il saldo porta avanti i soldi dei mesi precedenti.' : 'A inizio mese saldo, entrate, uscite e risparmio ripartono da 0 (più il saldo di partenza, di solito 0). I mesi passati restano salvati: li rivedi con le frecce ‹ ›.'; $$('[data-c]', sh).forEach(function (b) { b.classList.toggle('on', (b.dataset.c === '1') === carry); }); }
+        $$('[data-c]', sh).forEach(function (b) { b.onclick = function () { carry = b.dataset.c === '1'; txt(); }; });
+        txt();
+        $('#sf', sh).onsubmit = function (e) { e.preventDefault(); g.startDay = +this.d.value; g.carry = carry; save(); closeSheet(); render(); toast('Salvato'); };
       });
     },
     initbal: function () { var g = G(); moneyForm('Saldo iniziale · ' + g.name, 'Quanto avevi nel gruppo prima del primo movimento (€)', g.initial, function (v) { MC.setInitial(S, g.id, v); }, '<div class="hint">Può essere anche negativo, ad esempio -200,00.</div>'); },
